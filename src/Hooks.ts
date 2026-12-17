@@ -17,8 +17,7 @@ import type * as AsyncResult from "effect/reactivity/AsyncResult"
 import * as Atom from "effect/reactivity/Atom"
 import type * as AtomRef from "effect/reactivity/AtomRef"
 import * as AtomRegistry from "effect/reactivity/AtomRegistry"
-import type { Accessor, Signal } from "nsh"
-import { cleanup, computed, effect, signal } from "nsh"
+import { type Accessor, cleanup, computed, effect, signal, untracked } from "nsh"
 import { RegistryContext } from "./RegistryContext.ts"
 
 const initialValuesSet = new WeakMap<AtomRegistry.AtomRegistry, WeakSet<Atom.Atom<any>>>()
@@ -44,16 +43,19 @@ export const useAtomInitialValues = (
     initialValuesSet.set(registry, set)
   }
   for (const [atom, value] of initialValues) {
-    if (!set.has(atom)) {
-      set.add(atom)
-      registry.ensureNode(atom).setInitialValue(value)
+    // Match AtomRegistry.make when a wrapper delegates initialization.
+    let target = atom
+    while (target.initialValueTarget) target = target.initialValueTarget
+    if (!set.has(target)) {
+      registry.ensureNode(target).setInitialValue(value)
+      set.add(target)
     }
   }
 }
 
 /**
- * Subscribes to an atom in the current NSH registry and returns its value as an
- * NSH signal / accessor.
+ * Returns an accessor that can be read during component setup and follows the
+ * selected atom after rendering.
  *
  * @stability unstable
  * @category hooks
@@ -64,57 +66,97 @@ export const useAtomValue: {
   <A, B>(atom: () => Atom.Atom<A>, f: (_: A) => B): Accessor<B>
 } = <A>(atom: () => Atom.Atom<A>, f?: (_: A) => A): Accessor<A> => {
   const registry = RegistryContext()
-  return createAtomAccessor(registry, f ? () => Atom.map(atom(), f) : atom)
+  return createAtomAccessor(registry, computed(f ? () => Atom.map(atom(), f) : atom))
+}
+
+function createSubscribedAccessor<S, A>(
+  source: Accessor<S>,
+  read: (source: S) => A,
+  subscribe: (source: S, set: (value: A) => void) => () => void
+): Accessor<A> {
+  // A binding can see an intermediate value before subscription (e.g. 0 → 1 → 0).
+  // In that case the initial replay must notify even if it matches the original snapshot.
+  let needsReplay = false
+  // Only compare setup snapshots. Effect has already decided which updates to deliver.
+  const value = signal(untracked(() => read(source())), { equals: false })
+  let subscribed: S | undefined
+  effect(() => {
+    const current = source()
+    // Subscribe first so a write during reconciliation cannot fall into a gap.
+    cleanup(untracked(() => subscribe(current, value.set)))
+    subscribed = current
+    const latest = untracked(() => read(current))
+    if (needsReplay || !Object.is(untracked(value), latest)) value.set(latest)
+    needsReplay = false
+  })
+  return () => {
+    const current = source()
+    const snapshot = value()
+    if (current === subscribed) return snapshot
+    const live = untracked(() => read(current))
+    if (!Object.is(live, snapshot)) needsReplay = true
+    return live
+  }
 }
 
 function createAtomAccessor<A>(
   registry: AtomRegistry.AtomRegistry,
-  atom: () => Atom.Atom<A>
-): Signal<A> {
-  const value = signal<A>(undefined as A)
-  effect(() => {
-    cleanup(registry.subscribe(atom(), value.set, constImmediate))
-  })
-  return value
+  atom: Accessor<Atom.Atom<A>>
+): Accessor<A> {
+  return createSubscribedAccessor(
+    atom,
+    (current) => registry.get(current),
+    (current, set) => registry.subscribe(current, set)
+  )
 }
 
-const constImmediate = { immediate: true } as const
-
-function mountAtom(registry: AtomRegistry.AtomRegistry, atom: () => Atom.Atom<any>): void {
+function mountAtom<A extends Atom.Atom<any>>(registry: AtomRegistry.AtomRegistry, atom: () => A): Accessor<A> {
+  const current = computed(atom)
   effect(() => {
-    cleanup(registry.mount(atom()))
+    const target = current()
+    return untracked(() => registry.mount(target))
   })
+  return current
 }
 
-function setAtom<R, W, Mode extends "value" | "promise" | "promiseExit" = never>(
+type SetMode = "value" | "promise" | "promiseExit"
+type SetOptions<R, Mode extends SetMode> = {
+  readonly mode?: ([R] extends [AsyncResult.AsyncResult<any, any>] ? Mode : "value") | undefined
+}
+type ValueSetter<R, W> = (value: W | ((value: R) => W)) => void
+type Setter<R, W, Mode extends SetMode> = [Mode] extends [never] ? ValueSetter<R, W> :
+  Mode extends "promise" ? (value: W) => Promise<AsyncResult.AsyncResult.Success<R>> :
+  Mode extends "promiseExit" ?
+    (value: W) => Promise<Exit.Exit<AsyncResult.AsyncResult.Success<R>, AsyncResult.AsyncResult.Failure<R>>> :
+  ValueSetter<R, W>
+
+function setAtom<R, W, Mode extends SetMode>(
   registry: AtomRegistry.AtomRegistry,
-  atom: () => Atom.Writable<R, W>,
-  options?: {
-    readonly mode?: ([R] extends [AsyncResult.AsyncResult<any, any>] ? Mode : "value") | undefined
-  }
-): "promise" extends Mode ? (
-    (value: W) => Promise<AsyncResult.AsyncResult.Success<R>>
-  ) :
-  "promiseExit" extends Mode ? (
-      (value: W) => Promise<Exit.Exit<AsyncResult.AsyncResult.Success<R>, AsyncResult.AsyncResult.Failure<R>>>
-    ) :
-  ((value: W | ((value: R) => W)) => void)
-{
-  const memo = computed(atom)
-  if (options?.mode === "promise" || options?.mode === "promiseExit") {
+  atom: Accessor<Atom.Writable<R, W>>,
+  options?: SetOptions<R, Mode>
+): Setter<R, W, Mode> {
+  const mode = options?.mode
+  if (mode === "promise" || mode === "promiseExit") {
+    // Interrupt only this owner's waiters. The registry owns the shared atom.
+    const controller = new AbortController()
+    cleanup(() => controller.abort())
     return ((value: W) => {
-      registry.set(memo(), value)
+      const target = untracked(atom)
+      registry.set(target, value)
       const promise = Effect.runPromiseExit(
-        AtomRegistry.getResult(registry, memo() as Atom.Atom<AsyncResult.AsyncResult<any, any>>, {
+        AtomRegistry.getResult(registry, target as Atom.Atom<AsyncResult.AsyncResult<any, any>>, {
           suspendOnWaiting: true
-        })
+        }),
+        { signal: controller.signal }
       )
-      return options!.mode === "promise" ? promise.then(flattenExit) : promise
-    }) as any
+      return mode === "promise" ? promise.then(flattenExit) : promise
+    }) as Setter<R, W, Mode>
   }
   return ((value: W | ((value: R) => W)) => {
-    registry.set(memo(), typeof value === "function" ? (value as any)(registry.get(memo())) : value)
-  }) as any
+    const target = untracked(atom)
+    if (typeof value === "function") registry.update(target, value as (value: R) => W)
+    else registry.set(target, value)
+  }) as Setter<R, W, Mode>
 }
 
 const flattenExit = <A, E>(exit: Exit.Exit<A, E>): A => {
@@ -150,26 +192,12 @@ export const useAtomMount = <A>(atom: () => Atom.Atom<A>): void => {
  * @category hooks
  * @since 0.1.0
  */
-export const useAtomSet = <
-  R,
-  W,
-  Mode extends "value" | "promise" | "promiseExit" = never
->(
+export const useAtomSet = <R, W, Mode extends SetMode = never>(
   atom: () => Atom.Writable<R, W>,
-  options?: {
-    readonly mode?: ([R] extends [AsyncResult.AsyncResult<any, any>] ? Mode : "value") | undefined
-  }
-): "promise" extends Mode ? (
-    (value: W) => Promise<AsyncResult.AsyncResult.Success<R>>
-  ) :
-  "promiseExit" extends Mode ? (
-      (value: W) => Promise<Exit.Exit<AsyncResult.AsyncResult.Success<R>, AsyncResult.AsyncResult.Failure<R>>>
-    ) :
-  ((value: W | ((value: R) => W)) => void) =>
-{
+  options?: SetOptions<R, Mode>
+): Setter<R, W, Mode> => {
   const registry = RegistryContext()
-  mountAtom(registry, atom)
-  return setAtom(registry, atom, options)
+  return setAtom(registry, mountAtom(registry, atom), options)
 }
 
 /**
@@ -181,9 +209,8 @@ export const useAtomSet = <
  */
 export const useAtomRefresh = <A>(atom: () => Atom.Atom<A>): () => void => {
   const registry = RegistryContext()
-  mountAtom(registry, atom)
-  const memo = computed(atom)
-  return () => registry.refresh(memo())
+  const current = mountAtom(registry, atom)
+  return () => registry.refresh(untracked(current))
 }
 
 /**
@@ -197,25 +224,15 @@ export const useAtomRefresh = <A>(atom: () => Atom.Atom<A>): () => void => {
  * @category hooks
  * @since 0.1.0
  */
-export const useAtom = <R, W, const Mode extends "value" | "promise" | "promiseExit" = never>(
+export const useAtom = <R, W, const Mode extends SetMode = never>(
   atom: () => Atom.Writable<R, W>,
-  options?: {
-    readonly mode?: ([R] extends [AsyncResult.AsyncResult<any, any>] ? Mode : "value") | undefined
-  }
-): readonly [
-  value: Accessor<R>,
-  write: "promise" extends Mode ? (
-      (value: W) => Promise<AsyncResult.AsyncResult.Success<R>>
-    ) :
-    "promiseExit" extends Mode ? (
-        (value: W) => Promise<Exit.Exit<AsyncResult.AsyncResult.Success<R>, AsyncResult.AsyncResult.Failure<R>>>
-      ) :
-    ((value: W | ((value: R) => W)) => void)
-] => {
+  options?: SetOptions<R, Mode>
+): readonly [value: Accessor<R>, write: Setter<R, W, Mode>] => {
   const registry = RegistryContext()
+  const current = computed(atom)
   return [
-    createAtomAccessor(registry, atom),
-    setAtom(registry, atom, options)
+    createAtomAccessor(registry, current),
+    setAtom(registry, current, options)
   ] as const
 }
 
@@ -232,8 +249,15 @@ export const useAtomSubscribe = <A>(
   options?: { readonly immediate?: boolean }
 ): void => {
   const registry = RegistryContext()
+  const current = computed(atom)
   effect(() => {
-    cleanup(registry.subscribe(atom(), f, options))
+    const target = current()
+    const notify = (value: A) =>
+      untracked(() => {
+        // A batched switch can precede cleanup of the previous subscription.
+        if (current() === target) f(value)
+      })
+    return untracked(() => registry.subscribe(target, notify, options))
   })
 }
 
@@ -247,15 +271,8 @@ export const useAtomSubscribe = <A>(
  * @category hooks
  * @since 0.1.0
  */
-export const useAtomRef = <A>(ref: () => AtomRef.ReadonlyRef<A>): Accessor<A> => {
-  const value = signal<A>(undefined as A)
-  effect(() => {
-    const r = ref()
-    value.set(r.value)
-    cleanup(r.subscribe(value.set))
-  })
-  return value
-}
+export const useAtomRef = <A>(ref: () => AtomRef.ReadonlyRef<A>): Accessor<A> =>
+  createSubscribedAccessor(computed(ref), (current) => current.value, (current, set) => current.subscribe(set))
 
 /**
  * Returns an NSH accessor for a property ref derived from an atom ref.
@@ -289,4 +306,4 @@ export const useAtomRefProp = <A, K extends keyof A>(
 export const useAtomRefPropValue = <A, K extends keyof A>(
   ref: () => AtomRef.AtomRef<A>,
   prop: K
-): Accessor<A[K]> => useAtomRef(useAtomRefProp(ref, prop))
+): Accessor<A[K]> => useAtomRef(() => ref().prop(prop))

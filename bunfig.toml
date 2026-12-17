@@ -1,3 +1,3 @@
 [test]
-# Resolve `nsh` via tsconfig paths → ./dev/nsh.ts
-root = "."
+# The TSX consumer under integration/ runs in NSH's own test runner.
+root = "./test"

@@ -1,6 +1,6 @@
 {
   "name": "effect-atom-nsh",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "NSH (Native Shell) bindings for Effect Atom",
   "type": "module",
   "license": "MIT",
@@ -26,13 +26,20 @@
     "bun": ">=1.4.0",
     "node": ">=20"
   },
+  "types": "./dist/src/index.d.ts",
   "exports": {
-    ".": "./src/index.ts",
-    "./*": "./src/*.ts",
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "default": "./dist/src/index.js"
+    },
+    "./*": {
+      "types": "./dist/src/*.d.ts",
+      "default": "./dist/src/*.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
-    "src",
+    "dist/src",
     "LICENSE",
     "README.md",
     "CHANGELOG.md"
@@ -47,16 +54,19 @@
     ]
   },
   "scripts": {
+    "build": "tsc -p tsconfig.build.json",
     "check-types": "tsc --noEmit -p tsconfig.json",
     "test": "bun test",
+    "test:nsh": "bun run scripts/test-nsh.ts",
     "test:coverage": "bun test --coverage",
-    "lint": "oxlint -c .oxlintrc.json -f unix src test packages && dprint check",
-    "lint-fix": "oxlint -c .oxlintrc.json --fix src test packages && dprint fmt",
+    "lint": "oxlint -c .oxlintrc.json -f unix src dev test scripts/test-nsh.ts integration/nsh packages && dprint check",
+    "lint-fix": "oxlint -c .oxlintrc.json --fix src dev test scripts/test-nsh.ts integration/nsh packages && dprint fmt",
     "check": "bun run lint && bun run check-types && bun run test",
     "effect:diagnostics": "effect-language-service diagnostics --format json",
     "prepare": "node ./scripts/prepare.mjs",
+    "prepack": "npm run build",
     "prepublishOnly": "bun run check",
-    "pack:dry": "npm pack --dry-run --ignore-scripts",
+    "pack:dry": "npm pack --dry-run",
     "trust:github": "npm trust github effect-atom-nsh --repo shlroland/effect-atom-nsh --file publish.yml -y",
     "release": "bumpp --commit --tag --push",
     "release:patch": "bumpp --release patch --commit --tag --push --yes",
