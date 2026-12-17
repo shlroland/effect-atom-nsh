@@ -39,3 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `RegistryContext` / `RegistryProvider` for scoped `AtomRegistry` state
 - Local `dev/nsh.ts` reactivity shim for typecheck and unit tests
 - Bun test harness (`test/harness.ts`) and CI check workflow
+
+[Unreleased]: https://github.com/shlroland/effect-atom-nsh/compare/v1.0.1...master
+[1.0.1]: https://github.com/shlroland/effect-atom-nsh/releases/tag/v1.0.1
+[1.0.0]: https://github.com/shlroland/effect-atom-nsh/releases/tag/v1.0.0
+[0.1.0]: https://github.com/shlroland/effect-atom-nsh/tree/v0.1.0

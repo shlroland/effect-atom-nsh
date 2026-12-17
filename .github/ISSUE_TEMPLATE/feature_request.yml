@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest an improvement to the bridge between Effect Atom and NSH.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Use case
+      description: What are you trying to do in an NSH component? Where do the current hooks fall short?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the result you want. A short TSX example or your current workaround can help.
