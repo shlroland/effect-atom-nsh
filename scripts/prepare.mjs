@@ -6,7 +6,7 @@
 import { existsSync } from "node:fs"
 import { spawnSync } from "node:child_process"
 
-if (!existsSync(".git")) {
+if (!existsSync(".git") || ["pack", "publish"].includes(process.env.npm_command)) {
   process.exit(0)
 }
 

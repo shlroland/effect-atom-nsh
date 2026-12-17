@@ -11,7 +11,7 @@
  */
 import type * as Atom from "effect/reactivity/Atom"
 import * as AtomRegistry from "effect/reactivity/AtomRegistry"
-import { cleanup, context } from "nsh"
+import { cleanup, type Context, context } from "nsh"
 
 /**
  * Provides an NSH context that carries the `AtomRegistry` used by atom hooks in
@@ -25,7 +25,9 @@ import { cleanup, context } from "nsh"
  * @category context
  * @since 0.1.0
  */
-export const RegistryContext = context<AtomRegistry.AtomRegistry>(AtomRegistry.make())
+export const RegistryContext: Context<AtomRegistry.AtomRegistry> = context(AtomRegistry.make())
+
+type Provider = typeof RegistryContext.Provider
 
 /**
  * Creates an `AtomRegistry` for an NSH subtree, optionally seeding initial atom
@@ -43,12 +45,12 @@ export const RegistryContext = context<AtomRegistry.AtomRegistry>(AtomRegistry.m
  * @since 0.1.0
  */
 export const RegistryProvider = (options: {
-  readonly children?: unknown
+  readonly children?: Parameters<Provider>[0]["children"]
   readonly initialValues?: Iterable<readonly [Atom.Atom<any>, any, Atom.InitialValueOptions?]> | undefined
   readonly scheduleTask?: ((f: () => void) => () => void) | undefined
   readonly timeoutResolution?: number | undefined
   readonly defaultIdleTTL?: number | undefined
-}): unknown => {
+}): ReturnType<Provider> => {
   const registry = AtomRegistry.make({
     scheduleTask: options.scheduleTask,
     initialValues: options.initialValues,

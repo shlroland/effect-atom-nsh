@@ -4,8 +4,8 @@
  * Real NSH apps get an owner from the component tree. Unit tests use
  * `runWithOwner` / `renderHook` to simulate that scope.
  */
-import { expect } from "bun:test"
 import { runWithOwner } from "../dev/nsh.ts"
+import { RegistryProvider } from "../src/RegistryContext.ts"
 
 export { runWithOwner } from "../dev/nsh.ts"
 
@@ -32,9 +32,16 @@ export const withHook = <A>(setup: () => A, assert: (result: A) => void): void =
 }
 
 /**
- * Narrow helper for RegistryProvider children results in tests.
+ * Capture the hook result separately from the element returned to NSH.
  */
-export const expectDefined = <A>(value: A | null | undefined): A => {
-  expect(value).toBeDefined()
-  return value as A
-}
+export const renderInProvider = <A>(setup: () => A): HookSession<A> =>
+  renderHook(() => {
+    let result!: A
+    RegistryProvider({
+      get children() {
+        result = setup()
+        return null
+      }
+    })
+    return result
+  })

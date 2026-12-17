@@ -10,8 +10,7 @@ import {
   useAtomSubscribe,
   useAtomValue
 } from "../src/Hooks.ts"
-import { RegistryProvider } from "../src/RegistryContext.ts"
-import { expectDefined, renderHook, withHook } from "./harness.ts"
+import { renderHook, renderInProvider, withHook } from "./harness.ts"
 
 describe("useAtomValue / useAtomSet / useAtom", () => {
   test("reads and writes a writable atom", () => {
@@ -55,28 +54,15 @@ describe("RegistryProvider isolation", () => {
       return { count, setCount }
     })
 
-    const inner = renderHook(() =>
-      RegistryProvider({
-        get children() {
-          const [count, setCount] = useAtom(() => countAtom)
-          return { count, setCount }
-        }
-      })
-    )
-
-    const innerApi = expectDefined(
-      inner.result as {
-        count: () => number
-        setCount: (n: number) => void
-      }
-    )
+    const inner = renderInProvider(() => useAtom(() => countAtom))
+    const [count, setCount] = inner.result
 
     outer.result.setCount(10)
     expect(outer.result.count()).toBe(10)
-    expect(innerApi.count()).toBe(0)
+    expect(count()).toBe(0)
 
-    innerApi.setCount(3)
-    expect(innerApi.count()).toBe(3)
+    setCount(3)
+    expect(count()).toBe(3)
     expect(outer.result.count()).toBe(10)
 
     inner.dispose()

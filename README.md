@@ -8,23 +8,24 @@ NSH (Native Shell) bindings for [Effect Atom](https://effect.website) — a port
 bun add effect-atom-nsh effect
 ```
 
-`nsh` is provided by the Native Shell runtime (generated `.nsh/types`). This package imports `signal`, `effect`, `cleanup`, `computed`, and `context` from `nsh`.
+Native Shell provides `nsh` at runtime and generates its declarations under `.nsh/types`. The npm package ships ESM and TypeScript declarations. The default NSH `tsconfig.json` works without enabling `allowImportingTsExtensions`.
 
 ## Usage
 
 ```tsx
 import { RegistryProvider, useAtom } from "effect-atom-nsh"
 import * as Atom from "effect/reactivity/Atom"
-import { Text, View } from "nsh"
+import { mount, Text } from "nsh"
+import { Button } from "nsh/base"
 
 const countAtom = Atom.make(0)
 
 function Counter() {
   const [count, setCount] = useAtom(() => countAtom)
   return (
-    <View onPress={() => setCount((n) => n + 1)}>
-      <Text>{count()}</Text>
-    </View>
+    <Button onPress={() => setCount((n) => n + 1)}>
+      <Text>Count {count()}</Text>
+    </Button>
   )
 }
 
@@ -35,7 +36,19 @@ function App() {
     </RegistryProvider>
   )
 }
+
+mount(App)
 ```
+
+Accessors can be read during setup. A read in the component body gives a snapshot. Read the accessor in JSX or a computation to follow changes.
+
+An inline factory such as `useAtom(() => Atom.make(0))` gives one hook its own atom. To share state between components, pass the same atom instance under the same registry. A reactive factory such as `() => selected() ? b : a` switches the accessor and setter together. NSH releases the previous subscription when the effect reruns and the last subscription when the owner goes away.
+
+`useAtomSubscribe` starts listening when its NSH effect runs. It ignores updates from a deselected atom. Use `{ immediate: true }` to also receive the current value when the subscription starts or switches.
+
+For an asynchronous atom, `{ mode: "promise" }` returns the success value or rejects with the underlying error. `{ mode: "promiseExit" }` resolves to an Effect `Exit`. Both watch the next settled result of the written atom. Serialize overlapping writes if each caller needs its own result.
+
+When NSH disposes the hook's owner, pending waits are interrupted. The promise rejects in `promise` mode and resolves with an interrupted `Exit` in `promiseExit` mode. The registry still controls the shared atom's lifetime.
 
 ### Hooks
 
@@ -58,12 +71,14 @@ bun install
 bun run check          # lint + types + tests
 bun run test           # bun:test
 bun run test:coverage  # coverage report
+bun run build          # emit ESM and declarations
 bun run pack:dry       # preview npm pack contents
+bun run test:nsh       # install and test the tarball in a real NSH consumer
 ```
 
-Local typecheck/tests resolve `nsh` to `dev/nsh.ts` (a minimal reactivity shim). Real NSH apps use the runtime’s generated types.
+Local typechecking and Bun tests resolve `nsh` to `dev/nsh.ts`. The shim defers effects until hook setup completes. Test helpers live in `test/harness.ts` (`renderHook`, `renderInProvider`, `withHook`).
 
-Test helpers live in `test/harness.ts` (`renderHook`, `withHook`, `runWithOwner`).
+For the headless integration suite, install [NSH](https://nsh.dev/docs/installation) 0.10.0 and have npm on your path. Run `bun run test:nsh` from the repository root. It runs `npm pack` (which builds via `prepack`), installs that archive with Effect 4.1.4 in `integration/nsh`, then runs `nsh check`, `nsh build`, `nsh test` and `nsh test --release` in order. Rerun the script after library changes to refresh the installed package.
 
 ## Publish (Trusted Publishing)
 
