@@ -33,6 +33,8 @@ When the `skills` addon is present, also see `.agents/skills/effect-ts/SKILL.md`
 - `bun run test` — `bun test` (harness: `test/harness.ts`)
 - `bun run test:coverage` — `bun test --coverage`
 - `bun run check-types` — `tsc --noEmit`
+- `bun run build` — emit ESM and declarations under `dist/src`
+- `bun run test:nsh` — pack and install the library in `integration/nsh`, then check, build and test it in debug and release modes
 - `bun run pack:dry` — preview npm pack contents
 - `bun run trust:github` — register npm Trusted Publisher for `publish.yml` (needs OTP)
 - `bun run release` / `release:patch|minor|major` — `bumpp` bump/commit/tag/push; CI publishes via OIDC
